@@ -1,0 +1,4 @@
+name: zmk-feature-battery-usb-hid
+build:
+  cmake: .
+  kconfig: Kconfig

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Desktop-agnostic tray indicator for ZMK split keyboard battery levels.
+
+Uses StatusNotifierItem through libayatana-appindicator, so it works in the
+Omarchy/Quickshell tray, KDE Plasma, XFCE, Cinnamon, Sway/Waybar trays and
+other StatusNotifierItem hosts. Menu and tooltip show Center/Left/Right.
+"""
+
+from __future__ import annotations
+
+import argparse
+import signal
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("AyatanaAppIndicator3", "0.1")
+
+from gi.repository import AyatanaAppIndicator3 as AppIndicator  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
+
+from zmk_battery_core import Keyboard, discover, format_text  # noqa: E402
+
+APP_ID = "zmk-battery-tray"
+
+
+def icon_for_percent(percent: int | None) -> str:
+    if percent is None:
+        return "battery-missing-symbolic"
+    if percent <= 15:
+        return "battery-caution-symbolic"
+    if percent <= 40:
+        return "battery-low-symbolic"
+    if percent <= 75:
+        return "battery-good-symbolic"
+    return "battery-full-symbolic"
+
+
+class ZmkBatteryTray:
+    def __init__(self, sysfs: str | None, swap: bool, interval: float):
+        self.sysfs = sysfs
+        self.swap = swap
+        self.interval = interval
+        self.keyboards: list[Keyboard] = []
+
+        self.indicator = AppIndicator.Indicator.new(
+            APP_ID,
+            "battery-missing-symbolic",
+            AppIndicator.IndicatorCategory.HARDWARE,
+        )
+        self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+        self.indicator.set_icon_theme_path("")
+        self.menu = Gtk.Menu()
+        self.indicator.set_menu(self.menu)
+
+        self.refresh()
+        self.source_id = GLib.timeout_add(int(max(1.0, interval) * 1000), self._tick)
+
+        signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(Gtk.main_quit))
+        signal.signal(signal.SIGINT, lambda *_: GLib.idle_add(Gtk.main_quit))
+
+    def _tick(self) -> bool:
+        self.refresh()
+        return True
+
+    def _build_menu(self) -> None:
+        menu = Gtk.Menu()
+
+        if not self.keyboards:
+            row = Gtk.MenuItem(label="No ZMK battery device found (waiting…)")
+            row.set_sensitive(False)
+            row.show()
+            menu.append(row)
+        else:
+            for kb in self.keyboards:
+                if len(self.keyboards) > 1 or kb.name:
+                    title = Gtk.MenuItem(label=kb.name)
+                    title.set_sensitive(False)
+                    title.show()
+                    menu.append(title)
+                for part in kb.parts:
+                    value = "--" if part.percent is None else f"{part.percent}%"
+                    row = Gtk.MenuItem(label=f"  {part.label}: {value}")
+                    row.set_sensitive(False)
+                    row.show()
+                    menu.append(row)
+
+        separator = Gtk.SeparatorMenuItem()
+        separator.show()
+        menu.append(separator)
+
+        refresh = Gtk.MenuItem(label="Refresh")
+        refresh.connect("activate", lambda *_: self.refresh())
+        refresh.show()
+        menu.append(refresh)
+
+        quit_item = Gtk.MenuItem(label="Quit")
+        quit_item.connect("activate", lambda *_: Gtk.main_quit())
+        quit_item.show()
+        menu.append(quit_item)
+
+        menu.show_all()
+        self.menu = menu
+        self.indicator.set_menu(menu)
+
+    def refresh(self) -> None:
+        self.keyboards = discover(self.sysfs, swap=self.swap or None)
+
+        if not self.keyboards:
+            self.indicator.set_icon_full("battery-missing-symbolic", "ZMK battery not found")
+            self.indicator.set_label("ZMK n/a", "")
+            self.indicator.set_title("ZMK battery")
+            self.indicator.set_tooltip_title("ZMK battery")
+            self.indicator.set_tooltip_body("No ZMK HID battery device found")
+        else:
+            first = self.keyboards[0]
+            min_percent = first.min_percent
+            self.indicator.set_icon_full(
+                icon_for_percent(min_percent),
+                f"ZMK battery lowest {min_percent}%" if min_percent is not None else "ZMK battery",
+            )
+            self.indicator.set_label(first.compact, "")
+            self.indicator.set_title("ZMK battery")
+            self.indicator.set_tooltip_title("ZMK battery")
+            self.indicator.set_tooltip_body(format_text(self.keyboards))
+
+        self._build_menu()
+
+    def run(self) -> int:
+        Gtk.main()
+        return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sysfs", help="power_supply directory (default /sys/class/power_supply)")
+    parser.add_argument("--swap", action="store_true", help="swap Left/Right peripheral labels")
+    parser.add_argument("--interval", type=float, default=10.0, help="refresh interval in seconds")
+    args = parser.parse_args()
+    return ZmkBatteryTray(args.sysfs, args.swap, args.interval).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,11 @@
+menuconfig ZMK_BATTERY_USB_HID
+	bool "Report split/central battery levels over USB HID"
+	depends on ZMK_USB
+	depends on ZMK_BATTERY_REPORTING
+	help
+	  Adds a second USB HID interface (HID_1) carrying standard HID
+	  Battery System reports for the central and split peripherals.
+	  Linux exposes each report as its own power_supply/UPower battery,
+	  so desktop environments can display every part without Bluetooth.
+
+	  Requires CONFIG_USB_HID_DEVICE_COUNT=2.

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.uf2
+*.bin
+*.elf
+/build*/

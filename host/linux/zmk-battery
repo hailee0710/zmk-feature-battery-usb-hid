@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""CLI for ZMK split keyboard battery levels exposed over USB HID.
+
+Examples:
+  zmk-battery                 # human-readable text
+  zmk-battery --compact       # "C 100%  L 87%  R 92%"
+  zmk-battery --waybar        # Waybar custom module JSON
+  zmk-battery --json          # full JSON
+  zmk-battery --swap          # swap peripheral labels (slot order is pairing order)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+from zmk_battery_core import discover, format_text, format_waybar
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true", help="print JSON")
+    parser.add_argument("--compact", action="store_true", help="print compact one-line text")
+    parser.add_argument("--waybar", action="store_true", help="print Waybar JSON")
+    parser.add_argument("--swap", action="store_true", help="swap Left/Right peripheral labels")
+    parser.add_argument("--watch", type=float, metavar="SECONDS", help="refresh continuously")
+    parser.add_argument("--sysfs", help="power_supply directory (default /sys/class/power_supply)")
+    return parser.parse_args()
+
+
+def render(args: argparse.Namespace) -> tuple[str, bool]:
+    keyboards = discover(args.sysfs, swap=args.swap or None)
+
+    if args.json:
+        payload = {
+            "ok": bool(keyboards),
+            "keyboards": [
+                {
+                    "id": kb.device_id,
+                    "name": kb.name,
+                    "compact": kb.compact,
+                    "parts": [
+                        {
+                            "report_id": p.report_id,
+                            "key": p.key,
+                            "label": p.label,
+                            "percent": p.percent,
+                            "present": p.present,
+                            "status": p.status,
+                        }
+                        for p in kb.parts
+                    ],
+                }
+                for kb in keyboards
+            ],
+        }
+        return json.dumps(payload, ensure_ascii=False), True
+
+    if not keyboards:
+        if args.waybar:
+            return json.dumps({"text": "ZMK n/a", "tooltip": "No ZMK battery device found", "class": "unknown"}), False
+        if args.compact:
+            return "ZMK n/a", False
+        return format_text(keyboards), False
+
+    if args.waybar:
+        # Multiple keyboards: report the first one in the bar, all in tooltip.
+        first = keyboards[0]
+        payload = format_waybar(first)
+        if len(keyboards) > 1:
+            payload["tooltip"] = "\n\n".join(kb.text for kb in keyboards)
+        return json.dumps(payload, ensure_ascii=False), True
+
+    if args.compact:
+        return "   ".join(kb.compact for kb in keyboards), True
+
+    return format_text(keyboards), True
+
+
+def main() -> int:
+    args = parse_args()
+    if args.watch is not None:
+        try:
+            while True:
+                output, ok = render(args)
+                print(output, flush=True)
+                time.sleep(max(0.2, args.watch))
+        except KeyboardInterrupt:
+            return 0
+
+    output, ok = render(args)
+    print(output)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

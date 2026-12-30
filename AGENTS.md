@@ -1,0 +1,9 @@
+# Repo memory — zmk-feature-battery-usb-hid
+
+ZMK module exposed as a standalone repo, extracted after hardware test in flake-zmk-module (2026-12-30).
+
+- Firmware: root `Kconfig` (`CONFIG_ZMK_BATTERY_USB_HID`, depends `ZMK_USB && ZMK_BATTERY_REPORTING`), `CMakeLists.txt`, `src/battery_usb_hid.c`, `zephyr/module.yml` (name, build cmake/kconfig). Adds `HID_1` with 3 HID Battery System reports: report ID 1 central, 2 peripheral slot 0, 3 peripheral slot 1. Requires `CONFIG_USB_HID_DEVICE_COUNT=2` in central/dongle conf. Uses `hid_ops.get_report` for live values; queues input reports on central/peripheral battery events and USB configured event.
+- Critical Linux detail: standalone HID interface needs a field-less `Generic Desktop / System Control` application collection before the Power Supply/Battery collection, because `hidinput_connect()` rejects interfaces without an `IS_INPUT_APPLICATION()` collection. Without it Linux creates only hidraw/hiddev and no `power_supply`.
+- Tested on Flake dongle (nice_nano_v2, ZMK v0.3 + Studio + pacman): Linux 7.3 (Omarchy) created `hid-C9EA9DE4ACB54D26-battery-{1,2,3}`; values Center 100%, Left 85%, Right 58%; UPower listed 3 battery devices (`battery_hid_..._battery_1/2/3`). Tray SNI registered with Quickshell and exposed tooltip values.
+- Host tools under `host/linux/`: `zmk_battery_core.py` reads sysfs power_supply (model filter default `ZMK`, `--swap`/`ZMK_BATTERY_SWAP=1`), `zmk-battery` CLI (text/compact/json/waybar/watch), `zmk-battery-tray` Ayatana AppIndicator SNI tray, `test_zmk_battery.py` 5 tests, `install.sh`, README. `python3 host/linux/test_zmk_battery.py` passes.
+- Flake integration after extraction: add module project to `config/west.yml`, enable `CONFIG_ZMK_BATTERY_USB_HID=y` + `CONFIG_USB_HID_DEVICE_COUNT=2` in `anywhy_flake_dongle.conf`; remove root module source from flake config repo so it only supplies shields.
